@@ -11,6 +11,8 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -18,6 +20,7 @@ import androidx.core.content.ContextCompat
 
 class MainActivity : Activity() {
     private lateinit var web: WebView
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
 
     inner class Bridge {
         @JavascriptInterface fun saveLogin(url: String, key: String, email: String, pw: String) {
@@ -53,6 +56,7 @@ class MainActivity : Activity() {
         setContentView(web)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
+        web.settings.allowFileAccess = true
         web.settings.userAgentString = web.settings.userAgentString + " HotelApp"
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
@@ -60,10 +64,58 @@ class MainActivity : Activity() {
                 startActivity(Intent(Intent.ACTION_VIEW, r.url)); return true
             }
         }
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                view: WebView?,
+                callback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                filePathCallback?.onReceiveValue(null)
+                filePathCallback = callback
+
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+
+                return try {
+                    startActivityForResult(Intent.createChooser(intent, "Выберите файл"), FILE_CHOOSER_CODE)
+                    true
+                } catch (_: Exception) {
+                    filePathCallback = null
+                    callback?.onReceiveValue(null)
+                    false
+                }
+            }
+        }
         web.addJavascriptInterface(Bridge(), "AndroidBridge")
         web.loadUrl(Config.APP_URL)
         if (Prefs.login(this) != null) startWatch()
         askPermissions()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != FILE_CHOOSER_CODE) return
+
+        val cb = filePathCallback
+        filePathCallback = null
+        if (cb == null) return
+
+        if (resultCode != RESULT_OK || data == null) {
+            cb.onReceiveValue(null)
+            return
+        }
+
+        val clip = data.clipData
+        val uris: Array<Uri>? = when {
+            clip != null && clip.itemCount > 0 -> Array(clip.itemCount) { i -> clip.getItemAt(i).uri }
+            data.data != null -> arrayOf(data.data!!)
+            else -> null
+        }
+        cb.onReceiveValue(uris)
     }
 
     // Сначала уведомления, затем работа в фоне. Каждый шаг спрашиваем один раз.
@@ -91,4 +143,8 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (web.canGoBack()) web.goBack() else super.onBackPressed() }
+
+    companion object {
+        private const val FILE_CHOOSER_CODE = 2048
+    }
 }
