@@ -20,7 +20,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -29,12 +28,11 @@ const val ACTION_STOP_ALARM = "com.hotel.zayavki.STOP_ALARM"
 const val ACTION_REFRESH = "com.hotel.zayavki.REFRESH"
 private const val ALARM_NOTIF = 9001
 
-// Раз в 30 секунд спрашивает у Supabase список заявок и сравнивает с прошлым разом.
+// Раз в 30 секунд спрашивает у сервера список заявок и сравнивает с прошлым разом.
 class WatchService : Service() {
     private val ex = Executors.newSingleThreadScheduledExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private var token = ""
-    private var uid = ""
     private var player: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     private val ringing = mutableSetOf<Int>()
@@ -57,10 +55,12 @@ class WatchService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP_ALARM) stopAlarm()
-        if (intent?.action == ACTION_REFRESH) {
-            val n = watchNotif()
-            if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(1, n)
+        when (intent?.action) {
+            ACTION_STOP_ALARM -> stopAlarm()
+            ACTION_REFRESH -> {
+                val n = watchNotif()
+                if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(1, n)
+            }
         }
         return START_STICKY
     }
@@ -93,10 +93,9 @@ class WatchService : Service() {
         return code to text
     }
 
-    // ---------- запросы к серверу (Yandex Cloud Functions) ----------
+    // ---------- запросы к серверу ----------
     private fun api(l: Login, action: String, payload: JSONObject = JSONObject()): Pair<Int, String> {
         val headers = mutableMapOf("Content-Type" to "application/json")
-        // токен идёт в X-Auth-Token: заголовок Authorization перехватывает шлюз Yandex Cloud и отвечает 403
         if (token.isNotEmpty() && action != "auth.login") headers["X-Auth-Token"] = token
         return http("POST", l.url, headers, payload.put("action", action).toString())
     }
@@ -123,7 +122,6 @@ class WatchService : Service() {
     // ---------- проверка заявок ----------
     private fun poll() {
         val l = Prefs.login(this) ?: run { stopSelf(); return }
-        // сохранённый вход от старой версии (Supabase): забываем его, нужно один раз войти заново
         if (l.url.contains("supabase")) { Prefs.clearLogin(this); stopSelf(); return }
         val data = bootstrap(l) ?: return
         val prof = data.getJSONObject("me")
@@ -132,10 +130,9 @@ class WatchService : Service() {
         val role = prof.optString("role")
         val isStaff = role == "admin" || role == "engineer"
         val myDept = if (role == "admin") "it" else "eng"
-        // будильник звонит только в смену: если сегодня смены нет (или сейчас вне её часов), молчим
         val onShift = isStaff && prof.optBoolean("alarm_on", true) && isOnShift(data.optJSONArray("duty_shifts"), uid)
         val oldRaw = Prefs.str(this, "snap")
-        val first = oldRaw == null            // первый запуск: только запоминаем, чтобы не засыпать уведомлениями
+        val first = oldRaw == null
         val old = JSONObject(oldRaw ?: "{}")
         val snap = JSONObject(); val newIds = mutableSetOf<Int>()
         val now = System.currentTimeMillis()
@@ -144,10 +141,10 @@ class WatchService : Service() {
             val t = arr.getJSONObject(i)
             val id = t.getInt("id"); val st = t.getString("status")
             val created = OffsetDateTime.parse(t.getString("created_at")).toInstant().toEpochMilli()
-            if (st != "new" && st != "in_progress" && now - created > 7 * 86400_000L) continue  // старые закрытые не нужны
+            if (st != "new" && st != "in_progress" && now - created > 7 * 86400_000L) continue
             snap.put(id.toString(), st)
             val sub = t.optString("subtopic").let { if (it.isNotEmpty() && it != "null") " · $it" else "" }
-            val text = t.getString("category") + sub + ", " + t.optString("location")
+            val text = "#$id " + t.getString("category") + sub + ", " + t.optString("location")
             val author = t.optJSONObject("author")?.optString("full_name") ?: ""
             val prev = if (old.has(id.toString())) old.getString(id.toString()) else null
             val mine = t.optString("assignee_id") == uid
@@ -169,20 +166,19 @@ class WatchService : Service() {
                 if (ofMyDept && onShift) {
                     val ageMin = (now - created) / 60000
                     val last = Prefs.long(this, "alarm_$id")
-                    // срабатывает через alarm_minutes после создания и повторяется каждые 10 минут, пока заявку не взяли
                     if (ageMin >= prof.optInt("alarm_minutes", 30) && now - last >= 10 * 60000L) {
-                        Prefs.putLong(this, "alarm_$id", now); ringing.add(id)
-                        startAlarm("Заявка без ответа $ageMin мин: $text")
+                        Prefs.putLong(this, "alarm_$id", now)
+                        ringing.add(id)
+                        startAlarm("Без ответа $ageMin мин: $text")
                     }
                 }
             }
         }
         ringing.retainAll(newIds)
-        if (ringing.isEmpty()) stopAlarm()
+        if (ringing.isEmpty() && Prefs.bool(this, "alarm_ringing", false)) stopAlarm()
         Prefs.putStr(this, "snap", snap.toString())
     }
 
-    // Есть ли у меня сегодня смена и попадает ли в неё текущее время (если часы указаны)
     private fun isOnShift(shifts: JSONArray?, uid: String): Boolean {
         if (shifts == null) return false
         val s = (0 until shifts.length()).map { shifts.getJSONObject(it) }.firstOrNull { it.optString("user_id") == uid } ?: return false
@@ -191,7 +187,7 @@ class WatchService : Service() {
             return if (v.isEmpty() || v == "null") null else java.time.LocalTime.parse(v)
         }
         val a = parse("start_time"); val b = parse("end_time"); val now = java.time.LocalTime.now()
-        if (a != null && b != null && b.isBefore(a)) return !now.isBefore(a) // ночная смена: с вечера до полуночи
+        if (a != null && b != null && b.isBefore(a)) return !now.isBefore(a)
         if (a != null && now.isBefore(a)) return false
         if (b != null && now.isAfter(b)) return false
         return true
@@ -206,30 +202,43 @@ class WatchService : Service() {
 
     // ---------- будильник: обычный звук будильника + вибрация ----------
     @Synchronized private fun startAlarm(text: String) {
-        val stopPi = PendingIntent.getService(this, 1, Intent(this, WatchService::class.java).setAction(ACTION_STOP_ALARM),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        Prefs.putBool(this, "alarm_ringing", true)
+        Prefs.putStr(this, "alarm_ticket_info", text)
+
+        val stopPi = PendingIntent.getService(
+            this, 1, Intent(this, WatchService::class.java).setAction(ACTION_STOP_ALARM),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
         val n = NotificationCompat.Builder(this, "alarm").setSmallIcon(R.drawable.ic_stat)
             .setContentTitle("⏰ Будильник").setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
             .setAutoCancel(true).setContentIntent(openApp()).addAction(0, "Выключить", stopPi).build()
         getSystemService(NotificationManager::class.java).notify(ALARM_NOTIF, n)
+
+        handler.removeCallbacks(stopRunnable)
+        handler.postDelayed(stopRunnable, 120_000)
+
         if (player != null) return
         try {
             player = MediaPlayer().apply {
-                setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                setAudioAttributes(
+                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+                )
                 setDataSource(this@WatchService, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
                 isLooping = true; prepare(); start()
             }
-        } catch (e: Exception) { player = null }
+        } catch (_: Exception) { player = null }
         vibrator = getSystemService(Vibrator::class.java)
         vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 400, 800), 0))
-        handler.postDelayed(stopRunnable, 120_000) // сам замолчит через 2 минуты, если не выключили
     }
 
     @Synchronized private fun stopAlarm() {
         handler.removeCallbacks(stopRunnable)
-        try { player?.stop(); player?.release() } catch (e: Exception) { }
+        ringing.clear()
+        Prefs.putBool(this, "alarm_ringing", false)
+        Prefs.putStr(this, "alarm_ticket_info", "")
+        try { player?.stop(); player?.release() } catch (_: Exception) { }
         player = null
         vibrator?.cancel(); vibrator = null
         getSystemService(NotificationManager::class.java).cancel(ALARM_NOTIF)
