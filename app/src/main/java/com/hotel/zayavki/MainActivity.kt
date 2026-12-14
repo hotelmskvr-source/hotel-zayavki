@@ -146,16 +146,16 @@ class MainActivity : Activity() {
 }
 
     private fun stopAlarmSound() {
-        try {
-            Prefs.putBool(this, "alarm_ringing", false)
-            Prefs.putString(this, "alarm_ticket_info", "")
-        } catch (_: Exception) {
-        }
-        try {
-            startService(Intent(this, WatchService::class.java).setAction("ACTION_STOP_ALARM"))
-        } catch (_: Exception) {
-        }
+    try {
+        Prefs.putBool(this, "alarm_ringing", false)
+        Prefs.putStr(this, "alarm_ticket_info", "")
+    } catch (_: Exception) {
     }
+    try {
+        startService(Intent(this, WatchService::class.java).setAction("ACTION_STOP_ALARM"))
+    } catch (_: Exception) {
+    }
+}
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
