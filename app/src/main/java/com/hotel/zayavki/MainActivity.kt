@@ -102,48 +102,48 @@ class MainActivity : Activity() {
     }
 
     private fun checkAlarmAlertDialog() {
-        val isRinging = try {
-            Prefs.bool(this, "alarm_ringing", false)
-        } catch (_: Exception) {
-            false
-        }
-        if (!isRinging) {
-            alarmDialog?.dismiss()
-            alarmDialog = null
-            return
-        }
-        if (alarmDialog?.isShowing == true) return
-
-        val ticketInfo = try {
-            Prefs.string(this, "alarm_ticket_info", "")
-        } catch (_: Exception) {
-            ""
-        }
-        val message = if (ticketInfo.isNotBlank()) {
-            "Есть непринятая заявка:\n$ticketInfo"
-        } else {
-            "Есть активная заявка, которую никто не взял в работу."
-        }
-
-        alarmDialog = AlertDialog.Builder(this)
-            .setTitle("⏰ Будильник заявок")
-            .setMessage(message)
-            .setCancelable(false)
-            .setPositiveButton("Отключить будильник") { dialog, _ ->
-                stopAlarmSound()
-                dialog.dismiss()
-                alarmDialog = null
-            }
-            .setNegativeButton("Открыть заявки") { dialog, _ ->
-                stopAlarmSound()
-                dialog.dismiss()
-                alarmDialog = null
-                if (::web.isInitialized) {
-                    web.loadUrl(Config.APP_URL)
-                }
-            }
-            .show()
+    val isRinging = try {
+        Prefs.bool(this, "alarm_ringing", false)
+    } catch (_: Exception) {
+        false
     }
+    if (!isRinging) {
+        alarmDialog?.dismiss()
+        alarmDialog = null
+        return
+    }
+    if (alarmDialog?.isShowing == true) return
+
+    val ticketInfo = try {
+        Prefs.str(this, "alarm_ticket_info") ?: ""
+    } catch (_: Exception) {
+        ""
+    }
+    val message = if (ticketInfo.isNotBlank()) {
+        "Есть непринятая заявка:\n$ticketInfo"
+    } else {
+        "Есть активная заявка, которую никто не взял в работу."
+    }
+
+    alarmDialog = AlertDialog.Builder(this)
+        .setTitle("⏰ Будильник заявок")
+        .setMessage(message)
+        .setCancelable(false)
+        .setPositiveButton("Отключить будильник") { dialog, _ ->
+            stopAlarmSound()
+            dialog.dismiss()
+            alarmDialog = null
+        }
+        .setNegativeButton("Открыть заявки") { dialog, _ ->
+            stopAlarmSound()
+            dialog.dismiss()
+            alarmDialog = null
+            if (::web.isInitialized) {
+                web.loadUrl(Config.APP_URL)
+            }
+        }
+        .show()
+}
 
     private fun stopAlarmSound() {
         try {
