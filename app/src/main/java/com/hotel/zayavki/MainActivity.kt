@@ -21,6 +21,7 @@ import androidx.core.content.ContextCompat
 class MainActivity : Activity() {
     private lateinit var web: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var alarmDialog: AlertDialog? = null
 
     inner class Bridge {
         @JavascriptInterface fun saveLogin(url: String, key: String, email: String, pw: String) {
@@ -93,6 +94,67 @@ class MainActivity : Activity() {
         web.loadUrl(Config.APP_URL)
         if (Prefs.login(this) != null) startWatch()
         askPermissions()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        checkAlarmAlertDialog()
+    }
+
+    private fun checkAlarmAlertDialog() {
+        val isRinging = try {
+            Prefs.bool(this, "alarm_ringing", false)
+        } catch (_: Exception) {
+            false
+        }
+        if (!isRinging) {
+            alarmDialog?.dismiss()
+            alarmDialog = null
+            return
+        }
+        if (alarmDialog?.isShowing == true) return
+
+        val ticketInfo = try {
+            Prefs.string(this, "alarm_ticket_info", "")
+        } catch (_: Exception) {
+            ""
+        }
+        val message = if (ticketInfo.isNotBlank()) {
+            "Есть непринятая заявка:\n$ticketInfo"
+        } else {
+            "Есть активная заявка, которую никто не взял в работу."
+        }
+
+        alarmDialog = AlertDialog.Builder(this)
+            .setTitle("⏰ Будильник заявок")
+            .setMessage(message)
+            .setCancelable(false)
+            .setPositiveButton("Отключить будильник") { dialog, _ ->
+                stopAlarmSound()
+                dialog.dismiss()
+                alarmDialog = null
+            }
+            .setNegativeButton("Открыть заявки") { dialog, _ ->
+                stopAlarmSound()
+                dialog.dismiss()
+                alarmDialog = null
+                if (::web.isInitialized) {
+                    web.loadUrl(Config.APP_URL)
+                }
+            }
+            .show()
+    }
+
+    private fun stopAlarmSound() {
+        try {
+            Prefs.putBool(this, "alarm_ringing", false)
+            Prefs.putString(this, "alarm_ticket_info", "")
+        } catch (_: Exception) {
+        }
+        try {
+            startService(Intent(this, WatchService::class.java).setAction("ACTION_STOP_ALARM"))
+        } catch (_: Exception) {
+        }
     }
 
     @Deprecated("Deprecated in Java")
