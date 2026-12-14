@@ -167,6 +167,23 @@ class MainActivity : Activity() {
                 }
             }
         }
+        web.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            try {
+                val fileName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimetype)
+                val req = android.app.DownloadManager.Request(Uri.parse(url)).apply {
+                    addRequestHeader("User-Agent", userAgent)
+                    setMimeType(mimetype)
+                    setTitle(fileName)
+                    setDescription("Скачивание обновления")
+                    setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, fileName)
+                }
+                getSystemService(android.app.DownloadManager::class.java).enqueue(req)
+                Toast.makeText(this, "Загрузка запущена: $fileName", Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            }
+        }
         web.addJavascriptInterface(Bridge(), "AndroidBridge")
         web.loadUrl(Config.APP_URL)
         if (Prefs.login(this) != null) startWatch()
